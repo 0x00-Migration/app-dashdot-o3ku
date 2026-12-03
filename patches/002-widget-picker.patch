@@ -1,0 +1,270 @@
+diff --git a/apps/server/src/index.ts b/apps/server/src/index.ts
+index 11b45f7..966f6da 100644
+--- a/apps/server/src/index.ts
++++ b/apps/server/src/index.ts
+@@ -1,4 +1,4 @@
+-import { readFileSync } from 'node:fs';
++import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+ import http from 'node:http';
+ import path from 'node:path';
+ import { urlJoin } from '@dashdot/common';
+@@ -120,6 +120,52 @@ server.listen(CONFIG.port, async () => {
+     });
+   }
+ 
++  // App-internal API (same-origin): the widget picker and the manager
++  // actions use these; they are not part of the external integrations.
++  router.get('/_api/widget-list', (_req, res) => {
++    res.send({ widget_list: CONFIG.widget_list });
++  });
++
++  router.post('/_api/widget-list', express.json(), (req, res) => {
++    const list = (req.body as { widget_list?: unknown }).widget_list;
++    const allowed = ['os', 'cpu', 'storage', 'ram', 'network', 'gpu'];
++    if (
++      !Array.isArray(list) ||
++      list.length === 0 ||
++      list.some((w) => typeof w !== 'string' || !allowed.includes(w))
++    ) {
++      res.status(400).send({
++        error:
++          'widget_list must be a non-empty array of known widget names',
++      });
++      return;
++    }
++    const deduped = [...new Set(list)] as string[];
++    try {
++      const dataDir = process.env.ACDE_APP_DATA ?? process.cwd();
++      mkdirSync(dataDir, { recursive: true });
++      writeFileSync(
++        path.join(dataDir, 'config.json'),
++        JSON.stringify({ widget_list: deduped }, null, 2),
++      );
++    } catch (e) {
++      console.warn('Could not persist widget list', e);
++    }
++    CONFIG.widget_list = deduped as never;
++    res.send({ widget_list: deduped });
++  });
++
++  router.get('/_api/snapshot', async (_req, res) => {
++    res.send({
++      static: { ...getStaticServerInfo(), config: undefined },
++      cpu: await obs.cpu.getCurrentValue(),
++      ram: await obs.ram.getCurrentValue(),
++      storage: await obs.storage.getCurrentValue(),
++      network: await obs.network.getCurrentValue(),
++      gpu: await obs.gpu.getCurrentValue(),
++    });
++  });
++
+   // Send current system status
+   io.on('connection', (socket) => {
+     const subscriptions: Unsubscribable[] = [];
+diff --git a/apps/view/src/components/dash-toolbar.tsx b/apps/view/src/components/dash-toolbar.tsx
+new file mode 100644
+index 0000000..74ed387
+--- /dev/null
++++ b/apps/view/src/components/dash-toolbar.tsx
+@@ -0,0 +1,144 @@
++// Dashboard toolbar (new in this migration): small floating controls above
++// the widgets. The Widgets picker persists the choice to the backend
++// (POST /_api/widget-list) so it survives a relaunch, and applies it
++// immediately on this page too.
++import { Button } from "antd";
++import { useState, type FC } from "react";
++import styled from "styled-components";
++
++export const ALL_WIDGETS = [
++  "os",
++  "cpu",
++  "storage",
++  "ram",
++  "network",
++  "gpu",
++] as const;
++export type WidgetName = (typeof ALL_WIDGETS)[number];
++
++const WIDGET_LABELS: Record<WidgetName, string> = {
++  os: "System",
++  cpu: "CPU",
++  storage: "Storage",
++  ram: "Memory",
++  network: "Network",
++  gpu: "GPU",
++};
++
++const ToolbarContainer = styled.div`
++  position: fixed;
++  top: 12px;
++  right: 12px;
++  z-index: 20;
++  display: flex;
++  gap: 8px;
++  align-items: flex-start;
++`;
++
++const Panel = styled.div`
++  position: absolute;
++  top: 44px;
++  right: 0;
++  min-width: 220px;
++  padding: 14px;
++  border-radius: 12px;
++  background: ${({ theme }) => theme.colors.surface};
++  color: ${({ theme }) => theme.colors.text};
++  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
++  display: flex;
++  flex-direction: column;
++  gap: 8px;
++`;
++
++const PanelNote = styled.div`
++  font-size: 12px;
++  opacity: 0.7;
++`;
++
++const CheckRow = styled.label`
++  display: flex;
++  gap: 8px;
++  align-items: center;
++  cursor: pointer;
++`;
++
++export const DashToolbar: FC<{
++  visibleWidgets: string[];
++  onWidgetsChange: (widgets: string[]) => void;
++}> = ({ visibleWidgets, onWidgetsChange }) => {
++  const [pickerOpen, setPickerOpen] = useState(false);
++  const [selected, setSelected] = useState<string[]>(visibleWidgets);
++  const [saved, setSaved] = useState(false);
++
++  const save = async () => {
++    const list = selected.length > 0 ? selected : visibleWidgets;
++    try {
++      const res = await fetch("/_api/widget-list", {
++        method: "POST",
++        headers: { "Content-Type": "application/json" },
++        body: JSON.stringify({ widget_list: list }),
++      });
++      if (res.ok) {
++        const data = await res.json();
++        onWidgetsChange(data.widget_list);
++      } else {
++        onWidgetsChange(list);
++      }
++    } catch {
++      // Backend unreachable — apply locally for this session.
++      onWidgetsChange(list);
++    }
++    setSaved(true);
++    setTimeout(() => setSaved(false), 1500);
++    setPickerOpen(false);
++  };
++
++  return (
++    <ToolbarContainer>
++      <Button
++        onClick={() => {
++          setSelected(visibleWidgets);
++          setPickerOpen((o) => !o);
++        }}
++        aria-label="Choose widgets"
++      >
++        Widgets
++      </Button>
++      {pickerOpen && (
++        <Panel>
++          <div>
++            <strong>Show widgets</strong>
++          </div>
++          {ALL_WIDGETS.map((w) => (
++            <CheckRow key={w}>
++              <input
++                type="checkbox"
++                checked={selected.includes(w)}
++                onChange={(e) => {
++                  setSelected(
++                    e.target.checked
++                      ? [...selected, w]
++                      : selected.filter((x) => x !== w),
++                  );
++                }}
++                aria-label={`Show ${WIDGET_LABELS[w]} widget`}
++              />
++              {WIDGET_LABELS[w]}
++            </CheckRow>
++          ))}
++          <Button
++            type="primary"
++            onClick={save}
++            disabled={selected.length === 0}
++            aria-label="Save widget selection"
++          >
++            {saved ? "Saved ✓" : "Save"}
++          </Button>
++          <PanelNote>
++            Saved in the app — takes effect when the app is reopened.
++          </PanelNote>
++        </Panel>
++      )}
++    </ToolbarContainer>
++  );
++};
+diff --git a/apps/view/src/components/main-widget-container.tsx b/apps/view/src/components/main-widget-container.tsx
+index b135a25..316d3c5 100644
+--- a/apps/view/src/components/main-widget-container.tsx
++++ b/apps/view/src/components/main-widget-container.tsx
+@@ -1,9 +1,10 @@
+ import type { Transient } from '@dashdot/common';
+ import { motion, type Variants } from 'framer-motion';
+-import { type FC, useEffect } from 'react';
++import { type FC, useEffect, useState } from 'react';
+ import SimpleBar from 'simplebar-react';
+ import 'simplebar-react/dist/simplebar.min.css';
+ import { default as styled } from 'styled-components';
++import { DashToolbar } from '../components/dash-toolbar';
+ import { GlassPane } from '../components/glass-pane';
+ import { useIsMobile } from '../services/mobile';
+ import { usePageData } from '../services/page-data';
+@@ -88,6 +89,11 @@ export const MainWidgetContainer: FC = () => {
+   const storageData = serverInfo?.storage;
+   const gpuData = serverInfo?.gpu;
+ 
++  // Widgets shown on this page. Starts as the server's list (which the
++  // backend reads from the persisted config at startup); the widget picker
++  // updates it immediately and saves it for the next launch.
++  const [visibleWidgets, setVisibleWidgets] = useState<string[] | null>(null);
++
+   useEffect(() => {
+     if (config?.page_title) {
+       document.title = config.page_title;
+@@ -116,6 +122,8 @@ export const MainWidgetContainer: FC = () => {
+ 
+   if (!pageLoaded || !config) return null;
+ 
++  const shownWidgets = visibleWidgets ?? config.widget_list;
++
+   const configs = {
+     os: {
+       grow: config.os_widget_grow,
+@@ -163,6 +171,10 @@ export const MainWidgetContainer: FC = () => {
+   return (
+     <SimpleBar style={{ height: '100%' }}>
+       <ContentContainer $mobile={isMobile}>
++        <DashToolbar
++          visibleWidgets={shownWidgets}
++          onWidgetsChange={setVisibleWidgets}
++        />
+         <FlexContainer
+           $mobile={isMobile}
+           variants={containerVariants}
+@@ -170,7 +182,7 @@ export const MainWidgetContainer: FC = () => {
+           animate="animate"
+           exit="exit"
+         >
+-          {config.widget_list.map((widget) => {
++          {shownWidgets.map((widget) => {
+             const currentConfig = configs[widget];
+ 
+             return (

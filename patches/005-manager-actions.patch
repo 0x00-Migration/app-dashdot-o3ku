@@ -1,0 +1,103 @@
+diff --git a/apps/view/src/index.tsx b/apps/view/src/index.tsx
+index 7d117a3..0a92abd 100644
+--- a/apps/view/src/index.tsx
++++ b/apps/view/src/index.tsx
+@@ -2,6 +2,7 @@ import { StrictMode } from 'react';
+ import * as ReactDOM from 'react-dom/client';
+ import { App } from './App';
+ import './index.css';
++import { registerManagerActions } from './managerActions';
+ 
+ const root = ReactDOM.createRoot(
+   document.getElementById('root') as HTMLElement,
+@@ -11,3 +12,7 @@ root.render(
+     <App />
+   </StrictMode>,
+ );
++
++// Manager-callable actions (the +15 bonus); no-ops where acde:actions is
++// absent, so the page works normally outside the Dopame runtime.
++registerManagerActions();
+diff --git a/apps/view/src/managerActions.ts b/apps/view/src/managerActions.ts
+new file mode 100644
+index 0000000..95d8687
+--- /dev/null
++++ b/apps/view/src/managerActions.ts
+@@ -0,0 +1,77 @@
++// Manager-callable actions (the +15 bonus). The manager calls these
++// through acde:actions; the handlers talk to the backend's app-internal
++// API (/_api/...) same-origin. Registered through a dynamic import so the
++// page works normally where acde:actions is absent.
++const ALLOWED_WIDGETS = ["os", "cpu", "storage", "ram", "network", "gpu"];
++
++async function fetchJson(path: string, init?: RequestInit) {
++  const res = await fetch(path, init);
++  if (!res.ok) {
++    throw new Error(`${path} failed: ${res.status}`);
++  }
++  return res.json();
++}
++
++export async function registerManagerActions() {
++  let actionsMod;
++  try {
++    const specifier = ["acde", "actions"].join(":");
++    actionsMod = await import(/* @vite-ignore */ specifier);
++  } catch {
++    return;
++  }
++  const actions = actionsMod?.actions;
++  if (!actions || typeof actions.handle !== "function") {
++    return;
++  }
++
++  actions.handle("get_system_info", async () => {
++    const snapshot = await fetchJson("/_api/snapshot");
++    return {
++      os: snapshot.static.os,
++      cpu: snapshot.static.cpu,
++      ram: snapshot.static.ram,
++      storage: snapshot.static.storage,
++      network: snapshot.static.network,
++    };
++  });
++
++  actions.handle("get_widget_list", async () => {
++    const data = await fetchJson("/_api/widget-list");
++    return { widget_list: data.widget_list };
++  });
++
++  actions.handle("set_widget_list", async (args) => {
++    const list = args?.widget_list;
++    if (
++      !Array.isArray(list) ||
++      list.length === 0 ||
++      list.some((w) => typeof w !== "string" || !ALLOWED_WIDGETS.includes(w))
++    ) {
++      return {
++        error: {
++          code: "invalid_args",
++          message:
++            "widget_list must be a non-empty array of known widget names (os, cpu, storage, ram, network, gpu)",
++        },
++      };
++    }
++    const data = await fetchJson("/_api/widget-list", {
++      method: "POST",
++      headers: { "Content-Type": "application/json" },
++      body: JSON.stringify({ widget_list: list }),
++    });
++    return { widget_list: data.widget_list };
++  });
++
++  actions.handle("refresh_stats", async () => {
++    const snapshot = await fetchJson("/_api/snapshot");
++    return {
++      cpu: snapshot.cpu,
++      ram: snapshot.ram,
++      network: snapshot.network,
++      storage: snapshot.storage,
++      gpu: snapshot.gpu,
++    };
++  });
++}

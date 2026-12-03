@@ -1,0 +1,130 @@
+diff --git a/apps/view/src/components/dash-toolbar.tsx b/apps/view/src/components/dash-toolbar.tsx
+index d19bee8..d35c4f3 100644
+--- a/apps/view/src/components/dash-toolbar.tsx
++++ b/apps/view/src/components/dash-toolbar.tsx
+@@ -155,7 +155,9 @@ export const DashToolbar: FC<{
+   visibleWidgets: string[];
+   onWidgetsChange: (widgets: string[]) => void;
+   summary?: SummaryData;
+-}> = ({ visibleWidgets, onWidgetsChange, summary }) => {
++  paused?: boolean;
++  onPauseToggle?: () => void;
++}> = ({ visibleWidgets, onWidgetsChange, summary, paused, onPauseToggle }) => {
+   const [pickerOpen, setPickerOpen] = useState(false);
+   const [selected, setSelected] = useState<string[]>(visibleWidgets);
+   const [saved, setSaved] = useState(false);
+@@ -209,6 +211,14 @@ export const DashToolbar: FC<{
+       >
+         {copied ? "Copied ✓" : "Copy summary"}
+       </Button>
++      {onPauseToggle && (
++        <Button
++          onClick={onPauseToggle}
++          aria-label={paused ? "Resume live updates" : "Pause live updates"}
++        >
++          {paused ? "▶ Resume" : "⏸ Pause"}
++        </Button>
++      )}
+       {pickerOpen && (
+         <Panel>
+           <div>
+diff --git a/apps/view/src/components/main-widget-container.tsx b/apps/view/src/components/main-widget-container.tsx
+index b70827c..6816e03 100644
+--- a/apps/view/src/components/main-widget-container.tsx
++++ b/apps/view/src/components/main-widget-container.tsx
+@@ -80,6 +80,8 @@ export const MainWidgetContainer: FC = () => {
+     ramLoad,
+     networkLoad,
+     gpuLoad,
++    paused,
++    setPaused,
+   } = usePageData();
+ 
+   const osData = serverInfo?.os;
+@@ -181,6 +183,8 @@ export const MainWidgetContainer: FC = () => {
+             networkLoad,
+             storageLoad,
+           }}
++          paused={paused}
++          onPauseToggle={() => setPaused(!paused)}
+         />
+         <FlexContainer
+           $mobile={isMobile}
+diff --git a/apps/view/src/services/page-data.ts b/apps/view/src/services/page-data.ts
+index 7b3bb58..0200142 100644
+--- a/apps/view/src/services/page-data.ts
++++ b/apps/view/src/services/page-data.ts
+@@ -7,7 +7,7 @@ import {
+   type StorageLoad,
+   urlJoin,
+ } from '@dashdot/common';
+-import { useEffect, useState } from 'react';
++import { useEffect, useRef, useState } from 'react';
+ import { io, type Socket } from 'socket.io-client';
+ import { environment } from '../environment';
+ 
+@@ -28,6 +28,16 @@ export const usePageData = () => {
+   const [gpuLoad, setGpuLoad] = useState<GpuLoad[]>([]);
+   const [storageLoad, setStorageLoad] = useState<StorageLoad>();
+ 
++  // Live-updates pause (new in this migration): while paused, incoming
++  // load pushes are ignored so the displayed readings freeze; the socket
++  // stays connected and static info still loads.
++  const [paused, setPausedState] = useState(false);
++  const pausedRef = useRef(false);
++  const setPaused = (value: boolean) => {
++    pausedRef.current = value;
++    setPausedState(value);
++  };
++
+   const config = serverInfo?.config;
+ 
+   useEffect(() => {
+@@ -56,6 +66,7 @@ export const usePageData = () => {
+       socket = getFullyQualifiedSocket();
+ 
+       socket.on('cpu-load', (data) => {
++        if (pausedRef.current) return;
+         setCpuLoad((oldData) => {
+           if (oldData.length >= (config.cpu_shown_datapoints ?? 0)) {
+             return [...oldData.slice(1), data];
+@@ -66,6 +77,7 @@ export const usePageData = () => {
+       });
+ 
+       socket.on('ram-load', (data) => {
++        if (pausedRef.current) return;
+         setRamLoad((oldData) => {
+           if (oldData.length >= (config.ram_shown_datapoints ?? 0)) {
+             return [...oldData.slice(1), data];
+@@ -76,6 +88,7 @@ export const usePageData = () => {
+       });
+ 
+       socket.on('network-load', (data) => {
++        if (pausedRef.current) return;
+         setNetworkLoad((oldData) => {
+           if (oldData.length >= (config.network_shown_datapoints ?? 0)) {
+             return [...oldData.slice(1), data];
+@@ -86,6 +99,7 @@ export const usePageData = () => {
+       });
+ 
+       socket.on('gpu-load', (data) => {
++        if (pausedRef.current) return;
+         setGpuLoad((oldData) => {
+           if (oldData.length >= (config.gpu_shown_datapoints ?? 0)) {
+             return [...oldData.slice(1), data];
+@@ -96,6 +110,7 @@ export const usePageData = () => {
+       });
+ 
+       socket.on('storage-load', (data) => {
++        if (pausedRef.current) return;
+         setStorageLoad(data);
+       });
+     }
+@@ -127,5 +142,7 @@ export const usePageData = () => {
+     networkLoad,
+     gpuLoad,
+     storageLoad,
++    paused,
++    setPaused,
+   };
+ };

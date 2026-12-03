@@ -1,0 +1,165 @@
+diff --git a/apps/view/src/components/dash-toolbar.tsx b/apps/view/src/components/dash-toolbar.tsx
+index 74ed387..d19bee8 100644
+--- a/apps/view/src/components/dash-toolbar.tsx
++++ b/apps/view/src/components/dash-toolbar.tsx
+@@ -1,7 +1,15 @@
+ // Dashboard toolbar (new in this migration): small floating controls above
+ // the widgets. The Widgets picker persists the choice to the backend
+ // (POST /_api/widget-list) so it survives a relaunch, and applies it
+-// immediately on this page too.
++// immediately on this page too. "Copy summary" copies a plain-text snapshot
++// of the current readings to the clipboard.
++import type {
++  CpuLoad,
++  NetworkLoad,
++  RamLoad,
++  ServerInfo,
++  StorageLoad,
++} from "@dashdot/common";
+ import { Button } from "antd";
+ import { useState, type FC } from "react";
+ import styled from "styled-components";
+@@ -62,13 +70,96 @@ const CheckRow = styled.label`
+   cursor: pointer;
+ `;
+ 
++export type SummaryData = {
++  serverInfo?: ServerInfo;
++  cpuLoad: CpuLoad[];
++  ramLoad: RamLoad[];
++  networkLoad: NetworkLoad[];
++  storageLoad?: StorageLoad;
++};
++
++const formatBytes = (bytes: number): string => {
++  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
++  const units = ["B", "KB", "MB", "GB", "TB"];
++  const i = Math.min(
++    units.length - 1,
++    Math.floor(Math.log(bytes) / Math.log(1024)),
++  );
++  return `${(bytes / 1024 ** i).toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
++};
++
++const formatUptime = (seconds: number): string => {
++  const d = Math.floor(seconds / 86400);
++  const h = Math.floor((seconds % 86400) / 3600);
++  const m = Math.floor((seconds % 3600) / 60);
++  return `${d}d ${h}h ${m}m`;
++};
++
++const buildSummary = (data: SummaryData): string => {
++  const info = data.serverInfo;
++  if (!info) return "";
++  const lines: string[] = [];
++  lines.push(
++    `System: ${info.os.distro} ${info.os.release} (${info.os.arch}), kernel ${info.os.kernel}, uptime ${formatUptime(info.os.uptime)}`,
++  );
++  const latestCpu = data.cpuLoad[data.cpuLoad.length - 1];
++  const avgLoad = latestCpu?.length
++    ? latestCpu.reduce((sum, c) => sum + c.load, 0) / latestCpu.length
++    : NaN;
++  lines.push(
++    `CPU: ${info.cpu.brand} ${info.cpu.model} — ${info.cpu.cores} cores / ${info.cpu.threads} threads` +
++      (Number.isFinite(avgLoad) ? `, load ${avgLoad.toFixed(1)}%` : ""),
++  );
++  const latestRam = data.ramLoad[data.ramLoad.length - 1];
++  lines.push(
++    `Memory: ${latestRam !== undefined ? `${formatBytes(latestRam)} / ${formatBytes(info.ram.size)}` : formatBytes(info.ram.size)}` +
++      (latestRam !== undefined && info.ram.size > 0
++        ? ` (${((latestRam / info.ram.size) * 100).toFixed(1)}%)`
++        : ""),
++  );
++  info.storage.forEach((mount, i) => {
++    const used = data.storageLoad?.[i];
++    lines.push(
++      `Storage ${mount.disks.map((d) => d.device).join("+") || `#${i}`}: ` +
++        (used !== undefined && used >= 0
++          ? `${formatBytes(used)} / ${formatBytes(mount.size)}`
++          : formatBytes(mount.size)),
++    );
++  });
++  const latestNet = data.networkLoad[data.networkLoad.length - 1];
++  lines.push(
++    `Network: ${info.network.type || "—"}` +
++      (latestNet
++        ? `, up ${formatBytes(latestNet.up)}/s, down ${formatBytes(latestNet.down)}/s`
++        : ""),
++  );
++  return lines.join("\n");
++};
++
++const copyText = async (text: string): Promise<void> => {
++  try {
++    await navigator.clipboard.writeText(text);
++    return;
++  } catch {
++    // Clipboard API unavailable — fall back to the legacy execCommand path.
++    const ta = document.createElement("textarea");
++    ta.value = text;
++    document.body.appendChild(ta);
++    ta.select();
++    document.execCommand("copy");
++    ta.remove();
++  }
++};
++
+ export const DashToolbar: FC<{
+   visibleWidgets: string[];
+   onWidgetsChange: (widgets: string[]) => void;
+-}> = ({ visibleWidgets, onWidgetsChange }) => {
++  summary?: SummaryData;
++}> = ({ visibleWidgets, onWidgetsChange, summary }) => {
+   const [pickerOpen, setPickerOpen] = useState(false);
+   const [selected, setSelected] = useState<string[]>(visibleWidgets);
+   const [saved, setSaved] = useState(false);
++  const [copied, setCopied] = useState(false);
+ 
+   const save = async () => {
+     const list = selected.length > 0 ? selected : visibleWidgets;
+@@ -93,6 +184,13 @@ export const DashToolbar: FC<{
+     setPickerOpen(false);
+   };
+ 
++  const copySummary = async () => {
++    if (!summary) return;
++    await copyText(buildSummary(summary));
++    setCopied(true);
++    setTimeout(() => setCopied(false), 1500);
++  };
++
+   return (
+     <ToolbarContainer>
+       <Button
+@@ -104,6 +202,13 @@ export const DashToolbar: FC<{
+       >
+         Widgets
+       </Button>
++      <Button
++        onClick={copySummary}
++        disabled={!summary?.serverInfo}
++        aria-label="Copy system summary"
++      >
++        {copied ? "Copied ✓" : "Copy summary"}
++      </Button>
+       {pickerOpen && (
+         <Panel>
+           <div>
+diff --git a/apps/view/src/components/main-widget-container.tsx b/apps/view/src/components/main-widget-container.tsx
+index 316d3c5..b70827c 100644
+--- a/apps/view/src/components/main-widget-container.tsx
++++ b/apps/view/src/components/main-widget-container.tsx
+@@ -174,6 +174,13 @@ export const MainWidgetContainer: FC = () => {
+         <DashToolbar
+           visibleWidgets={shownWidgets}
+           onWidgetsChange={setVisibleWidgets}
++          summary={{
++            serverInfo,
++            cpuLoad,
++            ramLoad,
++            networkLoad,
++            storageLoad,
++          }}
+         />
+         <FlexContainer
+           $mobile={isMobile}

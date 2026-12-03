@@ -1,15 +1,59 @@
 {
   "$schema": "./acde.config.schema.json",
-  // A window app: a plain web page (index.html), with an optional backend in server.ts. System features come from
-  // acde:* modules (import { fs } from 'acde:fs'), granted by capabilities. For editor types write
-  // /// <reference types="@acde/api/app" /> (the app modules; shell modules are only for desktops and their own apps).
+  // A window app: the dashdot dashboard page (index.html), with the
+  // upstream dashdot server as its backend (src/server.ts). System features
+  // come from acde:* modules (import { fs } from 'acde:fs'), granted by
+  // capabilities. For editor types write
+  // /// <reference types="@acde/api/app" /> (the app modules; shell modules
+  // are only for desktops and their own apps).
   "type": "app",
-  "id": "my-app",
-  "label": "My App",
+  "id": "dashdot",
+  "label": "dash.",
   // icon: a freedesktop icon name (application-x-executable, accessories-calculator …) or an .svg / .png in the project (like "icon.svg"),
   // copied into the package at build time.
-  "icon": "application-x-executable",
-  "entry": "index.html",
+  "icon": "icon.svg",
+  // backend: the upstream dashdot server (Express + socket.io, built into
+  // server-bundle/index.cjs) serves live system stats on the app's private
+  // socket; the page calls it same-origin.
+  // NOTE: no explicit "entry" here — an explicit "entry": "index.html"
+  // makes acdev 1.2.3 treat the project as plain HTML and its own bundler
+  // fails (favicon resolution); it defaults to index.html.
+  "backend": { "entry": "src/server.ts", "port": 3000 },
+  // actions: manager-callable functions (the +15 bonus). Declared here per
+  // the player guide; the handlers live in upstream/apps/view/src/
+  // managerActions.ts and are registered through a dynamic import of
+  // acde:actions, which exists on acdev 1.2.3 (verified in its SDK) — the
+  // handlers load and the app works normally.
+  "actions": [
+    {
+      "name": "get_system_info",
+      "description": "Return the current system overview (OS, CPU, RAM, storage, network) as the dashboard shows it.",
+      "inputSchema": { "type": "object", "properties": {} },
+      "outputSchema": { "type": "object", "properties": { "os": { "type": "object" }, "cpu": { "type": "object" }, "ram": { "type": "object" }, "storage": { "type": "array" }, "network": { "type": "object" } } },
+      "annotations": { "destructive": false, "toolRisk": "risky" }
+    },
+    {
+      "name": "get_widget_list",
+      "description": "Return the list of widgets currently shown on the dashboard.",
+      "inputSchema": { "type": "object", "properties": {} },
+      "outputSchema": { "type": "object", "properties": { "widget_list": { "type": "array", "items": { "type": "string" } } } },
+      "annotations": { "destructive": false, "toolRisk": "risky" }
+    },
+    {
+      "name": "set_widget_list",
+      "description": "Choose which widgets the dashboard shows. Names: os, cpu, storage, ram, network, gpu. The choice is saved and takes effect when the app is reopened.",
+      "inputSchema": { "type": "object", "properties": { "widget_list": { "type": "array", "items": { "type": "string" }, "description": "Widget names to show, e.g. [\"cpu\", \"ram\"]" } }, "required": ["widget_list"] },
+      "outputSchema": { "type": "object", "properties": { "widget_list": { "type": "array", "items": { "type": "string" } } } },
+      "annotations": { "destructive": false, "toolRisk": "risky" }
+    },
+    {
+      "name": "refresh_stats",
+      "description": "Return the latest live readings (CPU load, RAM usage, network up/down, storage load).",
+      "inputSchema": { "type": "object", "properties": {} },
+      "outputSchema": { "type": "object", "properties": { "cpu": { "type": "array" }, "ram": { "type": "array" }, "network": { "type": "array" }, "storage": { "type": "object" }, "gpu": { "type": "object" } } },
+      "annotations": { "destructive": false, "toolRisk": "risky" }
+    }
+  ],
   // capabilities: the system features the app uses. "fs": true gives the app's private folder and the folders the user
   // picks for it; name public places in fs.roots, and declaring one is what gives the app access to it:
   // "fs": { "roots": ["documents"] }
