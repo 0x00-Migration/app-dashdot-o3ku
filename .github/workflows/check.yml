@@ -30,9 +30,15 @@ jobs:
           curl -fsSL https://pkgs.dopame.ai/acdev/install.sh | sh -s -- --version "$ACDEV_VERSION" --no-modify-path
           echo "$HOME/.acdev/bin" >> "$GITHUB_PATH"
       - run: acdev --version
-      - run: bun install --frozen-lockfile
       - name: Install upstream dependencies
+        # Must run BEFORE the root install: the root package.json has a
+        # "prepare" script that bundles the upstream server with esbuild,
+        # and Bun runs it automatically during `bun install`. The bundle
+        # resolves the server's deps (systeminformation, dedent,
+        # @dashdot/common) from upstream/node_modules, so those must exist
+        # first — otherwise prepare fails with "Could not resolve".
         run: cd upstream && bun install
+      - run: bun install --frozen-lockfile
       - run: bun run prepare
       - run: acdev check --platform linux
       - run: acdev build
