@@ -1,0 +1,140 @@
+diff --git a/apps/view/src/motion-shim.ts b/apps/view/src/motion-shim.ts
+new file mode 100644
+index 0000000..f56b44f
+--- /dev/null
++++ b/apps/view/src/motion-shim.ts
+@@ -0,0 +1,134 @@
++// Minimal framer-motion replacement for the acde webview.
++//
++// The acde webview's `Animation.startTime` is getter-only, so
++// framer-motion's WAAPI entrance animations throw on mount
++// ("TypeError: Cannot set property startTime of #<Animation> which has
++// only a getter") and the widgets never become visible — they sit at
++// their initial opacity-0 state, so the dashboard renders blank.
++//
++// This shim replaces framer-motion entirely, so no WAAPI animation is
++// ever created: motion components render as plain elements at their
++// final state (no entrance/exit animation), and AnimatePresence renders
++// its children directly. Layout and visuals are unchanged; only the
++// animations are dropped.
++//
++// Note: `<MotionConfig reducedMotion="always">` does NOT fix this —
++// in motion-dom, reduced motion only short-circuits positional keys
++// (x/y); opacity/scale (what dashdot animates) still go through the
++// WAAPI NativeAnimation path and still throw on `startTime`.
++import {
++  createElement,
++  forwardRef,
++  Fragment,
++  type ComponentType,
++  type ReactNode,
++} from "react";
++
++// Props framer-motion consumes that must never reach the DOM.
++const MOTION_PROPS = new Set([
++  "variants",
++  "initial",
++  "animate",
++  "exit",
++  "transition",
++  "layout",
++  "layoutId",
++  "layoutDependency",
++  "layoutScroll",
++  "whileHover",
++  "whileTap",
++  "whileFocus",
++  "whileDrag",
++  "whileInView",
++  "drag",
++  "dragConstraints",
++  "dragElastic",
++  "dragMomentum",
++  "dragListener",
++  "dragControls",
++  "onDrag",
++  "onDragStart",
++  "onDragEnd",
++  "onAnimationStart",
++  "onAnimationComplete",
++  "onUpdate",
++  "onViewportEnter",
++  "onViewportLeave",
++  "viewport",
++  "transformPagePoint",
++  "transformTemplate",
++]);
++
++function stripMotionProps(
++  props: Record<string, unknown>,
++): Record<string, unknown> {
++  const clean: Record<string, unknown> = {};
++  for (const [key, value] of Object.entries(props)) {
++    if (!MOTION_PROPS.has(key)) clean[key] = value;
++  }
++  return clean;
++}
++
++function createMotionComponent(tag: string | ComponentType<any>) {
++  const MotionComponent = forwardRef<any, any>((props, ref) => {
++    const { children, ...rest } = props as {
++      children?: ReactNode;
++      [key: string]: unknown;
++    };
++    return createElement(
++      tag as any,
++      { ...stripMotionProps(rest), ref },
++      children,
++    );
++  });
++  MotionComponent.displayName = `motion(${
++    typeof tag === "string" ? tag : tag.displayName || tag.name || "Component"
++  })`;
++  return MotionComponent;
++}
++
++// `motion` is both a factory (motion.div / motion.p) and an HOC
++// (motion(Component)). A Proxy over the factory covers both; components
++// are cached per tag so React sees a stable component type across
++// renders (a fresh type each render would unmount/remount the tree).
++const componentCache = new Map<string, ComponentType<any>>();
++
++function componentForTag(tag: string): ComponentType<any> {
++  let component = componentCache.get(tag);
++  if (!component) {
++    component = createMotionComponent(tag);
++    componentCache.set(tag, component);
++  }
++  return component;
++}
++
++export const motion = new Proxy(createMotionComponent, {
++  get(target, prop: string | symbol) {
++    if (typeof prop !== "string") return Reflect.get(target, prop);
++    // The factory function's own properties (name, length, ...) pass
++    // through; anything else is a DOM tag (motion.div, motion.p, ...).
++    const own = Reflect.get(target, prop);
++    if (own !== undefined) return own;
++    return componentForTag(prop);
++  },
++  apply(_target, _thisArg, args: [ComponentType<any>]) {
++    return createMotionComponent(args[0]);
++  },
++});
++
++// Renders children directly; exit animations simply do not run
++// (elements unmount immediately).
++export function AnimatePresence(props: { children?: ReactNode }) {
++  return createElement(Fragment, null, props.children);
++}
++
++// Not used by the view today; passthrough for completeness.
++export function MotionConfig(props: { children?: ReactNode }) {
++  return createElement(Fragment, null, props.children);
++}
++
++// Variant labels ("initial" / "animate" / "exit") are only ever used as
++// props the shim strips, so a loose type is enough.
++export type Variants = {
++  [key: string]: any;
++};

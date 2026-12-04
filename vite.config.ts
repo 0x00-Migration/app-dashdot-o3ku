@@ -21,6 +21,18 @@ export default defineConfig({
   base: "",
   publicDir: path.join(viewDir, "public"),
   plugins: [react()],
+  resolve: {
+    alias: {
+      // framer-motion's WAAPI entrance animations throw in the acde
+      // webview (`Animation.startTime` is getter-only there), leaving
+      // every widget at its initial opacity-0 state — a blank dashboard.
+      // Redirect it to a local shim (created by patches/006) that renders
+      // motion components as plain elements at their final state, so no
+      // WAAPI animation is ever created. The shim lives inside the view
+      // tree so `react` resolves from the upstream node_modules.
+      "framer-motion": path.resolve(viewDir, "src", "motion-shim.ts"),
+    },
+  },
   build: {
     target: "esnext",
     sourcemap: false,
