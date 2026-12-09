@@ -36,6 +36,8 @@ in CI). One patch per change:
 | `003-copy-summary.patch` | "Copy summary" button in the toolbar: copies a plain-text snapshot of the current readings (OS, CPU load, memory, storage, network) to the clipboard. | New-feature bonus (+5). |
 | `004-pause-updates.patch` | "Pause / Resume" button in the toolbar: freezes the displayed readings (incoming live pushes are ignored while paused; the connection stays up). | New-feature bonus (+5). |
 | `005-manager-actions.patch` | Registers manager-callable action handlers (`managerActions.ts`, called from `index.tsx`). | Manager-callable bonus (+15); see the 总管 section. |
+| `007-no-default-network-interface.patch` | The server reports network `Unknown` / 0 traffic when there is no default interface, instead of throwing at startup. | On Dopame OS the app's backend runs in a network namespace with only loopback, so upstream's `throw` exited the server and the app restart-looped. |
+| `008-empty-storage-list.patch` | The storage widget tolerates an empty storage list (`?? []` before `removeDuplicates`). | The Dopame OS app sandbox exposes no block devices, so storage is `[]` and the widget threw `is not iterable`, blanking the whole page. |
 
 Other migration work (in this repo, not patches):
 

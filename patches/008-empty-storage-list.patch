@@ -1,0 +1,18 @@
+diff --git a/apps/view/src/widgets/storage.tsx b/apps/view/src/widgets/storage.tsx
+index aa416ab..f2149c7 100644
+--- a/apps/view/src/widgets/storage.tsx
++++ b/apps/view/src/widgets/storage.tsx
+@@ -366,11 +366,11 @@ export const StorageWidget: FC<StorageWidgetProps> = ({
+       });
+     } else {
+       const brand = removeDuplicates(
+-        shownData[0]?.disks?.map(({ brand }) => brand),
++        shownData[0]?.disks?.map(({ brand }) => brand) ?? [],
+       );
+       const size = shownData[0]?.size;
+       const type = removeDuplicates(
+-        shownData[0]?.disks?.map(({ type }) => type),
++        shownData[0]?.disks?.map(({ type }) => type) ?? [],
+       );
+       const isRaid = shownData[0]?.raidLabel != null;
+ 

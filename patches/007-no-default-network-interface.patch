@@ -1,0 +1,26 @@
+diff --git a/apps/server/src/data/network.ts b/apps/server/src/data/network.ts
+index f6c9d9e..27529a8 100644
+--- a/apps/server/src/data/network.ts
++++ b/apps/server/src/data/network.ts
+@@ -58,7 +58,9 @@ export default {
+       const networkStats = (await si.networkStats())[0];
+ 
+       if (!networkStats) {
+-        throw new Error('Could not get network stats');
++        // No interface to measure (e.g. an isolated network namespace with only
++        // loopback): report no traffic instead of failing.
++        return { up: 0, down: 0 };
+       }
+ 
+       return {
+@@ -107,7 +109,9 @@ export default {
+       const defaultNet = networkInfo.find((net) => net.default);
+ 
+       if (!defaultNet) {
+-        throw new Error('Could not get network info');
++        // No default interface (e.g. offline, or a sandbox with only loopback):
++        // report unknown instead of throwing at startup.
++        return { type: 'Unknown', interfaceSpeed: 0 };
+       }
+ 
+       return {
